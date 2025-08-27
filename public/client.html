@@ -220,6 +220,22 @@
             }
             log("Server confirmed: unmuted");
           }
+
+          if (data.action === "peerMuted") {
+            const el = document.querySelector(
+              `#participant-${data.producerId} .mute-indicator`
+            );
+            if (el) el.textContent = " 🔇";
+            log("Peer muted: " + data.producerId);
+          }
+
+          if (data.action === "peerUnmuted") {
+            const el = document.querySelector(
+              `#participant-${data.producerId} .mute-indicator`
+            );
+            if (el) el.textContent = " 🎤";
+            log("Peer unmuted: " + data.producerId);
+          }
         };
 
         window.toggleMute = function toggleMute() {

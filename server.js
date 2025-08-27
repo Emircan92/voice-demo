@@ -218,7 +218,21 @@ wss.on("connection", (ws) => {
       if (peer.producer) {
         await peer.producer.pause();
         console.log("Producer muted:", peer.producer.id);
+
+        // Acknowledge to self
         ws.send(JSON.stringify({ action: "muted" }));
+
+        // 🔔 Broadcast to others in room
+        for (const [otherWs] of room.peers.entries()) {
+          if (otherWs !== ws) {
+            otherWs.send(
+              JSON.stringify({
+                action: "peerMuted",
+                producerId: peer.producer.id,
+              })
+            );
+          }
+        }
       }
     }
 
@@ -226,7 +240,21 @@ wss.on("connection", (ws) => {
       if (peer.producer) {
         await peer.producer.resume();
         console.log("Producer unmuted:", peer.producer.id);
+
+        // Acknowledge to self
         ws.send(JSON.stringify({ action: "unmuted" }));
+
+        // 🔔 Broadcast to others in room
+        for (const [otherWs] of room.peers.entries()) {
+          if (otherWs !== ws) {
+            otherWs.send(
+              JSON.stringify({
+                action: "peerUnmuted",
+                producerId: peer.producer.id,
+              })
+            );
+          }
+        }
       }
     }
   });
