@@ -12,8 +12,7 @@ const httpServer = app.listen(3000, () =>
 const wss = new Server({ server: httpServer });
 
 let worker;
-const rooms = new Map();
-// roomId -> { router, peers: Map(ws -> peerObj) }
+const rooms = new Map(); // roomId -> { router, peers: Map(ws -> peerObj) }
 
 (async () => {
   worker = await mediasoup.createWorker();
@@ -133,6 +132,24 @@ wss.on("connection", (ws) => {
           },
         })
       );
+
+      // 🔑 After recv transport is created, send existing producers
+      if (data.direction === "recv") {
+        const existingProducers = [];
+        for (const [otherWs, otherPeer] of room.peers.entries()) {
+          if (otherWs !== ws && otherPeer.producer) {
+            existingProducers.push(otherPeer.producer.id);
+          }
+        }
+        if (existingProducers.length > 0) {
+          ws.send(
+            JSON.stringify({
+              action: "existingProducers",
+              producers: existingProducers,
+            })
+          );
+        }
+      }
     }
 
     if (data.action === "connectTransport") {

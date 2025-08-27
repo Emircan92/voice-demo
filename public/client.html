@@ -11,6 +11,8 @@
     <button onclick="join()">Join Room</button>
     <button onclick="toggleMute()">Mute</button>
 
+    <div id="participants"></div>
+
     <pre id="log"></pre>
 
     <script type="module">
@@ -18,6 +20,7 @@
 
       let device, ws, sendTransport, recvTransport;
       let isMuted = false;
+      let myProducerId = null; // track my own producer id
 
       function log(msg) {
         console.log(msg);
@@ -103,6 +106,30 @@
             log("Recv transport created ✅");
           }
 
+          if (data.action === "produced") {
+            if (data.action === "produced") {
+              myProducerId = data.id;
+
+              // Add myself to participants list
+              const container = document.createElement("div");
+              container.className = "participant";
+              container.id = `participant-${myProducerId}`;
+
+              const label = document.createElement("span");
+              label.textContent = "You";
+              container.appendChild(label);
+
+              const indicator = document.createElement("span");
+              indicator.className = "mute-indicator";
+              indicator.textContent = isMuted ? " 🔇" : " 🎤";
+              container.appendChild(indicator);
+
+              document.getElementById("participants").appendChild(container);
+
+              log("Added myself to participants list");
+            }
+          }
+
           if (data.action === "newProducer") {
             const producerId = data.producerId;
             ws.send(
@@ -114,35 +141,83 @@
             );
           }
 
+          if (data.action === "existingProducers") {
+            if (!device) {
+              log("Device not ready yet, skipping existing producers");
+              return;
+            }
+            for (const producerId of data.producers) {
+              log("Requesting to consume existing producer " + producerId);
+              ws.send(
+                JSON.stringify({
+                  action: "consume",
+                  producerId,
+                  rtpCapabilities: device.rtpCapabilities,
+                })
+              );
+            }
+          }
+
           if (data.action === "consumeReady") {
             const consumer = await recvTransport.consume(data.params);
+            const producerId = data.params.producerId;
 
+            // Create participant container
+            const container = document.createElement("div");
+            container.className = "participant";
+            container.id = `participant-${producerId}`;
+
+            // Label
+            const label = document.createElement("span");
+            label.textContent = `Peer ${producerId.slice(0, 6)}`;
+            container.appendChild(label);
+
+            // Mute indicator
+            const indicator = document.createElement("span");
+            indicator.className = "mute-indicator";
+            indicator.textContent = " 🎤";
+            container.appendChild(indicator);
+
+            // Hidden audio element
             const audio = document.createElement("audio");
+            audio.hidden = true;
+            audio.controls = false;
             audio.srcObject = new MediaStream([consumer.track]);
             audio.autoplay = true;
-            audio.dataset.producerId = data.params.producerId; // 🔑 attach producerId
-            audio.play().catch((err) => console.error("Autoplay failed:", err));
-            document.body.appendChild(audio);
+            audio.dataset.producerId = producerId;
+            container.appendChild(audio);
 
-            log("Consuming remote audio 🎧 from " + data.params.producerId);
+            document.getElementById("participants").appendChild(container);
+            log("Consuming remote audio 🎧 from " + producerId);
           }
 
           if (data.action === "producerClosed") {
             const { producerId } = data;
-            console.log("producerId", producerId);
-            const audioEl = document.querySelector(
-              `audio[data-producer-id="${producerId}"]`
+            const container = document.getElementById(
+              `participant-${producerId}`
             );
-            if (audioEl) {
-              audioEl.remove();
-              log("Removed audio element for closed producer " + producerId);
+            if (container) {
+              container.remove();
+              log("Removed participant for producer " + producerId);
             }
           }
 
           if (data.action === "muted") {
+            if (myProducerId) {
+              const el = document.querySelector(
+                `#participant-${myProducerId} .mute-indicator`
+              );
+              if (el) el.textContent = " 🔇";
+            }
             log("Server confirmed: muted");
           }
           if (data.action === "unmuted") {
+            if (myProducerId) {
+              const el = document.querySelector(
+                `#participant-${myProducerId} .mute-indicator`
+              );
+              if (el) el.textContent = " 🎤";
+            }
             log("Server confirmed: unmuted");
           }
         };
@@ -164,5 +239,21 @@
         };
       };
     </script>
+    <style>
+      #participants {
+        margin-top: 1rem;
+        border: 1px solid #ccc;
+        padding: 0.5rem;
+      }
+      .participant {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        margin-bottom: 0.25rem;
+      }
+      .mute-indicator {
+        font-weight: bold;
+      }
+    </style>
   </body>
 </html>
