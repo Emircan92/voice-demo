@@ -12,8 +12,8 @@ const httpServer = app.listen(3000, () =>
 const wss = new Server({ server: httpServer });
 
 let worker;
-let router;
-const peers = new Map();
+const rooms = new Map();
+// roomId -> { router, peers: Map(ws -> peerObj) }
 
 (async () => {
   worker = await mediasoup.createWorker();
@@ -22,18 +22,31 @@ const peers = new Map();
     process.exit(1);
   });
 
-  router = await worker.createRouter({
-    mediaCodecs: [
-      { kind: "audio", mimeType: "audio/opus", clockRate: 48000, channels: 2 },
-    ],
-  });
-
-  console.log("Mediasoup worker + router ready");
+  console.log("Mediasoup worker ready");
 })();
+
+async function getOrCreateRoom(roomId) {
+  let room = rooms.get(roomId);
+  if (!room) {
+    const router = await worker.createRouter({
+      mediaCodecs: [
+        {
+          kind: "audio",
+          mimeType: "audio/opus",
+          clockRate: 48000,
+          channels: 2,
+        },
+      ],
+    });
+    room = { router, peers: new Map() };
+    rooms.set(roomId, room);
+    console.log(`Created new room ${roomId}`);
+  }
+  return room;
+}
 
 wss.on("connection", (ws) => {
   console.log("New client connected");
-  peers.set(ws, { consumers: [] });
 
   ws.on("message", async (msg) => {
     let data;
@@ -44,8 +57,26 @@ wss.on("connection", (ws) => {
       return;
     }
 
-    const peer = peers.get(ws);
     console.log("Received:", data);
+
+    if (data.action === "join") {
+      const { roomId } = data;
+      const room = await getOrCreateRoom(roomId);
+
+      // register this peer
+      room.peers.set(ws, { roomId, consumers: [] });
+      ws.send(JSON.stringify({ action: "joined", roomId }));
+      return;
+    }
+
+    // look up peer + room
+    const peer = [...rooms.values()].map((r) => r.peers.get(ws)).find(Boolean);
+    if (!peer) {
+      console.error("Peer not found in any room");
+      return;
+    }
+    const room = rooms.get(peer.roomId);
+    const router = room.router;
 
     if (data.action === "getRtpCapabilities") {
       ws.send(
@@ -58,7 +89,7 @@ wss.on("connection", (ws) => {
 
     if (data.action === "createTransport") {
       const transport = await router.createWebRtcTransport({
-        listenIps: [{ ip: "0.0.0.0", announcedIp: "127.0.0.1" }], // replace with public IP when deploying
+        listenIps: [{ ip: "0.0.0.0", announcedIp: "127.0.0.1" }],
         enableUdp: true,
         enableTcp: true,
         preferUdp: true,
@@ -82,21 +113,13 @@ wss.on("connection", (ws) => {
     }
 
     if (data.action === "connectTransport") {
-      try {
-        const transport =
-          data.direction === "send" ? peer.sendTransport : peer.recvTransport;
-        await transport.connect({ dtlsParameters: data.dtlsParameters });
-        console.log(`${data.direction} transport connected`);
-      } catch (err) {
-        console.error("Transport connect failed:", err);
-      }
+      const transport =
+        data.direction === "send" ? peer.sendTransport : peer.recvTransport;
+      await transport.connect({ dtlsParameters: data.dtlsParameters });
+      console.log(`${data.direction} transport connected`);
     }
 
     if (data.action === "produce") {
-      if (!peer.sendTransport) {
-        console.error("No sendTransport for this peer yet");
-        return;
-      }
       const producer = await peer.sendTransport.produce({
         kind: data.kind,
         rtpParameters: data.rtpParameters,
@@ -106,8 +129,8 @@ wss.on("connection", (ws) => {
 
       ws.send(JSON.stringify({ action: "produced", id: producer.id }));
 
-      // 🔔 Notify other peers that a new producer is available
-      for (const [otherWs, otherPeer] of peers.entries()) {
+      // notify others in the same room
+      for (const [otherWs, otherPeer] of room.peers.entries()) {
         if (otherWs !== ws && otherPeer.recvTransport) {
           otherWs.send(
             JSON.stringify({
@@ -154,11 +177,20 @@ wss.on("connection", (ws) => {
 
   ws.on("close", () => {
     console.log("Client disconnected");
-    const peer = peers.get(ws);
-    if (peer?.producer) peer.producer.close();
-    if (peer?.sendTransport) peer.sendTransport.close();
-    if (peer?.recvTransport) peer.recvTransport.close();
-    if (peer?.consumers) peer.consumers.forEach((c) => c.close());
-    peers.delete(ws);
+    // find the room this peer was in
+    for (const [roomId, room] of rooms.entries()) {
+      const peer = room.peers.get(ws);
+      if (peer) {
+        if (peer?.producer) peer.producer.close();
+        if (peer?.sendTransport) peer.sendTransport.close();
+        if (peer?.recvTransport) peer.recvTransport.close();
+        if (peer?.consumers) peer.consumers.forEach((c) => c.close());
+        room.peers.delete(ws);
+        if (room.peers.size === 0) {
+          rooms.delete(roomId);
+          console.log(`Room ${roomId} deleted`);
+        }
+      }
+    }
   });
 });

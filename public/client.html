@@ -2,21 +2,19 @@
 <html>
   <head>
     <meta charset="UTF-8" />
-    <title>Voice Demo</title>
+    <title>Voice Demo with Rooms</title>
     <link rel="icon" href="data:," />
   </head>
   <body>
-    <h1>Voice Demo</h1>
+    <h1>Voice Demo with Rooms</h1>
+    <input id="roomInput" placeholder="Enter room ID" />
     <button onclick="join()">Join Room</button>
     <pre id="log"></pre>
 
     <script type="module">
       import * as mediasoupClient from "https://esm.sh/mediasoup-client";
 
-      let device;
-      let ws;
-      let sendTransport;
-      let recvTransport;
+      let device, ws, sendTransport, recvTransport;
 
       function log(msg) {
         console.log(msg);
@@ -24,30 +22,33 @@
       }
 
       window.join = async function join() {
+        const roomId = document.getElementById("roomInput").value || "default";
         ws = new WebSocket("ws://localhost:3000");
 
         ws.onopen = () => {
           log("Connected to signaling server");
-          ws.send(JSON.stringify({ action: "getRtpCapabilities" }));
+          ws.send(JSON.stringify({ action: "join", roomId }));
         };
 
         ws.onmessage = async (event) => {
           const data = JSON.parse(event.data);
           log("Received: " + JSON.stringify(data));
 
-          // Step 2: load router capabilities
+          if (data.action === "joined") {
+            log(`Joined room ${data.roomId}`);
+            ws.send(JSON.stringify({ action: "getRtpCapabilities" }));
+          }
+
           if (data.action === "rtpCapabilities") {
             device = new mediasoupClient.Device();
             await device.load({ routerRtpCapabilities: data.rtpCapabilities });
-            log("Device loaded with router RTP capabilities 🎉");
+            log("Device loaded 🎉");
 
-            // request send transport
             ws.send(
               JSON.stringify({ action: "createTransport", direction: "send" })
             );
           }
 
-          // Step 3: create send transport
           if (data.action === "transportCreated" && data.direction === "send") {
             const params = data.params;
             sendTransport = device.createSendTransport(params);
@@ -70,22 +71,17 @@
               callback({ id: "placeholder" });
             });
 
-            log("Send transport created ✅");
-
-            // 🎤 Step 4: capture mic and produce audio
             const stream = await navigator.mediaDevices.getUserMedia({
               audio: true,
             });
             const track = stream.getAudioTracks()[0];
             await sendTransport.produce({ track });
 
-            // then request recv transport
             ws.send(
               JSON.stringify({ action: "createTransport", direction: "recv" })
             );
           }
 
-          // Step 3: create recv transport
           if (data.action === "transportCreated" && data.direction === "recv") {
             const params = data.params;
             recvTransport = device.createRecvTransport(params);
@@ -102,14 +98,6 @@
             });
 
             log("Recv transport created ✅");
-
-            // ask server to consume others
-            ws.send(
-              JSON.stringify({
-                action: "consume",
-                rtpCapabilities: device.rtpCapabilities,
-              })
-            );
           }
 
           if (data.action === "newProducer") {
@@ -123,7 +111,6 @@
             );
           }
 
-          // Step 5: consume remote audio
           if (data.action === "consumeReady") {
             const consumer = await recvTransport.consume(data.params);
 
@@ -136,8 +123,6 @@
             log("Consuming remote audio 🎧 from " + data.params.producerId);
           }
         };
-
-        ws.onclose = () => log("Connection closed");
       };
     </script>
   </body>
