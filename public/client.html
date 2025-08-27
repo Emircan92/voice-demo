@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Voice Demo</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <h1>Voice Demo</h1>
+    <button onclick="join()">Join Room</button>
+    <pre id="log"></pre>
+
+    <script type="module">
+      import * as mediasoupClient from "https://esm.sh/mediasoup-client";
+
+      let device;
+      let ws;
+      let sendTransport;
+      let recvTransport;
+
+      function log(msg) {
+        console.log(msg);
+        document.getElementById("log").textContent += msg + "\n";
+      }
+
+      window.join = async function join() {
+        ws = new WebSocket("ws://localhost:3000");
+
+        ws.onopen = () => {
+          log("Connected to signaling server");
+          ws.send(JSON.stringify({ action: "getRtpCapabilities" }));
+        };
+
+        ws.onmessage = async (event) => {
+          const data = JSON.parse(event.data);
+          log("Received: " + JSON.stringify(data));
+
+          // Step 2: load router capabilities
+          if (data.action === "rtpCapabilities") {
+            device = new mediasoupClient.Device();
+            await device.load({ routerRtpCapabilities: data.rtpCapabilities });
+            log("Device loaded with router RTP capabilities 🎉");
+
+            // request send transport
+            ws.send(
+              JSON.stringify({ action: "createTransport", direction: "send" })
+            );
+          }
+
+          // Step 3: create send transport
+          if (data.action === "transportCreated" && data.direction === "send") {
+            const params = data.params;
+            sendTransport = device.createSendTransport(params);
+
+            sendTransport.on("connect", ({ dtlsParameters }, callback) => {
+              ws.send(
+                JSON.stringify({
+                  action: "connectTransport",
+                  direction: "send",
+                  dtlsParameters,
+                })
+              );
+              callback();
+            });
+
+            sendTransport.on("produce", ({ kind, rtpParameters }, callback) => {
+              ws.send(
+                JSON.stringify({ action: "produce", kind, rtpParameters })
+              );
+              callback({ id: "placeholder" });
+            });
+
+            log("Send transport created ✅");
+
+            // 🎤 Step 4: capture mic and produce audio
+            const stream = await navigator.mediaDevices.getUserMedia({
+              audio: true,
+            });
+            const track = stream.getAudioTracks()[0];
+            await sendTransport.produce({ track });
+
+            // then request recv transport
+            ws.send(
+              JSON.stringify({ action: "createTransport", direction: "recv" })
+            );
+          }
+
+          // Step 3: create recv transport
+          if (data.action === "transportCreated" && data.direction === "recv") {
+            const params = data.params;
+            recvTransport = device.createRecvTransport(params);
+
+            recvTransport.on("connect", ({ dtlsParameters }, callback) => {
+              ws.send(
+                JSON.stringify({
+                  action: "connectTransport",
+                  direction: "recv",
+                  dtlsParameters,
+                })
+              );
+              callback();
+            });
+
+            log("Recv transport created ✅");
+
+            // ask server to consume others
+            ws.send(
+              JSON.stringify({
+                action: "consume",
+                rtpCapabilities: device.rtpCapabilities,
+              })
+            );
+          }
+
+          if (data.action === "newProducer") {
+            const producerId = data.producerId;
+            ws.send(
+              JSON.stringify({
+                action: "consume",
+                producerId,
+                rtpCapabilities: device.rtpCapabilities,
+              })
+            );
+          }
+
+          // Step 5: consume remote audio
+          if (data.action === "consumeReady") {
+            const consumer = await recvTransport.consume(data.params);
+
+            const audio = document.createElement("audio");
+            audio.srcObject = new MediaStream([consumer.track]);
+            audio.autoplay = true;
+            audio.play().catch((err) => console.error("Autoplay failed:", err));
+            document.body.appendChild(audio);
+
+            log("Consuming remote audio 🎧 from " + data.params.producerId);
+          }
+        };
+
+        ws.onclose = () => log("Connection closed");
+      };
+    </script>
+  </body>
+</html>
