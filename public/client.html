@@ -9,12 +9,15 @@
     <h1>Voice Demo with Rooms</h1>
     <input id="roomInput" placeholder="Enter room ID" />
     <button onclick="join()">Join Room</button>
+    <button onclick="toggleMute()">Mute</button>
+
     <pre id="log"></pre>
 
     <script type="module">
       import * as mediasoupClient from "https://esm.sh/mediasoup-client";
 
       let device, ws, sendTransport, recvTransport;
+      let isMuted = false;
 
       function log(msg) {
         console.log(msg);
@@ -121,6 +124,29 @@
             document.body.appendChild(audio);
 
             log("Consuming remote audio 🎧 from " + data.params.producerId);
+          }
+
+          if (data.action === "muted") {
+            log("Server confirmed: muted");
+          }
+          if (data.action === "unmuted") {
+            log("Server confirmed: unmuted");
+          }
+        };
+
+        window.toggleMute = function toggleMute() {
+          if (!ws || ws.readyState !== WebSocket.OPEN) {
+            log("Not connected");
+            return;
+          }
+          if (isMuted) {
+            ws.send(JSON.stringify({ action: "unmute" }));
+            isMuted = false;
+            log("Unmuted 🎤");
+          } else {
+            ws.send(JSON.stringify({ action: "mute" }));
+            isMuted = true;
+            log("Muted 🔇");
           }
         };
       };

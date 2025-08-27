@@ -196,6 +196,22 @@ wss.on("connection", (ws) => {
       await consumer.resume();
       console.log("Consumer created:", consumer.id);
     }
+
+    if (data.action === "mute") {
+      if (peer.producer) {
+        await peer.producer.pause();
+        console.log("Producer muted:", peer.producer.id);
+        ws.send(JSON.stringify({ action: "muted" }));
+      }
+    }
+
+    if (data.action === "unmute") {
+      if (peer.producer) {
+        await peer.producer.resume();
+        console.log("Producer unmuted:", peer.producer.id);
+        ws.send(JSON.stringify({ action: "unmuted" }));
+      }
+    }
   });
 
   ws.on("close", () => {
