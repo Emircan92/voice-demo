@@ -61,10 +61,33 @@ wss.on("connection", (ws) => {
 
     if (data.action === "join") {
       const { roomId } = data;
+
+      // 1. Clean up from any old room this socket was part of
+      for (const [oldRoomId, room] of rooms.entries()) {
+        const oldPeer = room.peers.get(ws);
+        if (oldPeer) {
+          if (oldPeer.producer) oldPeer.producer.close();
+          if (oldPeer.sendTransport) oldPeer.sendTransport.close();
+          if (oldPeer.recvTransport) oldPeer.recvTransport.close();
+          if (oldPeer.consumers) oldPeer.consumers.forEach((c) => c.close());
+
+          room.peers.delete(ws);
+          if (room.peers.size === 0) {
+            rooms.delete(oldRoomId);
+            console.log(`Room ${oldRoomId} deleted`);
+          }
+          console.log(`Peer cleaned up from ${oldRoomId}`);
+        }
+      }
+
+      // 2. Create / get the new room
       const room = await getOrCreateRoom(roomId);
 
-      // register this peer
-      room.peers.set(ws, { roomId, consumers: [] });
+      // 3. Register new peer state for this ws in that room
+      const newPeer = { roomId, consumers: [] };
+      room.peers.set(ws, newPeer);
+
+      // 4. Acknowledge
       ws.send(JSON.stringify({ action: "joined", roomId }));
       return;
     }
