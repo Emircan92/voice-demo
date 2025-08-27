@@ -120,10 +120,23 @@
             const audio = document.createElement("audio");
             audio.srcObject = new MediaStream([consumer.track]);
             audio.autoplay = true;
+            audio.dataset.producerId = data.params.producerId; // 🔑 attach producerId
             audio.play().catch((err) => console.error("Autoplay failed:", err));
             document.body.appendChild(audio);
 
             log("Consuming remote audio 🎧 from " + data.params.producerId);
+          }
+
+          if (data.action === "producerClosed") {
+            const { producerId } = data;
+            console.log("producerId", producerId);
+            const audioEl = document.querySelector(
+              `audio[data-producer-id="${producerId}"]`
+            );
+            if (audioEl) {
+              audioEl.remove();
+              log("Removed audio element for closed producer " + producerId);
+            }
           }
 
           if (data.action === "muted") {

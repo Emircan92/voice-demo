@@ -216,14 +216,28 @@ wss.on("connection", (ws) => {
 
   ws.on("close", () => {
     console.log("Client disconnected");
-    // find the room this peer was in
     for (const [roomId, room] of rooms.entries()) {
       const peer = room.peers.get(ws);
       if (peer) {
-        if (peer?.producer) peer.producer.close();
+        // 🔔 If this peer had a producer, notify others
+        if (peer.producer) {
+          for (const [otherWs, otherPeer] of room.peers.entries()) {
+            if (otherWs !== ws) {
+              otherWs.send(
+                JSON.stringify({
+                  action: "producerClosed",
+                  producerId: peer.producer.id,
+                })
+              );
+            }
+          }
+          peer.producer.close();
+        }
+
         if (peer?.sendTransport) peer.sendTransport.close();
         if (peer?.recvTransport) peer.recvTransport.close();
         if (peer?.consumers) peer.consumers.forEach((c) => c.close());
+
         room.peers.delete(ws);
         if (room.peers.size === 0) {
           rooms.delete(roomId);
