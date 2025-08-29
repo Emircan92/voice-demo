@@ -68,19 +68,24 @@ async function handleMessage(ws, data) {
   if (data.action === "createTransport") {
     const transport = await router.createWebRtcTransport({
       listenIps: [
-        { ip: "0.0.0.0", announcedIp: "192.168.68.107" || "127.0.0.1" },
+        {
+          ip: "0.0.0.0",
+          announcedIp: process.env.PUBLIC_IP || "104.248.20.6",
+        },
       ],
       enableUdp: true,
       enableTcp: true,
       preferUdp: true,
-      iceServers: [
-        { urls: "stun:stun.l.google.com:19302" }, // ✅ free STUN
-        {
-          urls: "turn:openrelay.metered.ca:80",
-          username: "openrelayproject",
-          credential: "openrelayproject",
-        }, // ✅ free TURN
-      ],
+      webRtcServerOptions: {
+        iceServers: [
+          { urls: "stun:104.248.20.6:3478" },
+          {
+            urls: "turn:104.248.20.6:3478",
+            username: "testuser",
+            credential: "testpassword",
+          },
+        ],
+      },
     });
 
     if (data.direction === "send") peer.sendTransport = transport;
