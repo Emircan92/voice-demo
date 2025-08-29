@@ -224,9 +224,11 @@ function toggleMute() {
     ws.send(JSON.stringify({ action: "unmute" }));
     isMuted = false;
     document.getElementById("muteBtn").textContent = "Mute";
+    muteBtn.classList.remove("muted");
   } else {
     ws.send(JSON.stringify({ action: "mute" }));
     isMuted = true;
     document.getElementById("muteBtn").textContent = "Unmute";
+    muteBtn.classList.add("muted");
   }
 }
